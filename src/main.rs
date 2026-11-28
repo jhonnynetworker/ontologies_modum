@@ -3012,7 +3012,7 @@ async fn async_main() -> anyhow::Result<()> {
             let result = graph
                 .sparql_select(&query_str)
                 .unwrap_or_else(open_ontologies::output::error_json);
-            output_result(&result, cli.pretty);
+            output_result_checked(&result, cli.pretty);
         }
         Commands::Diff { old_path, new_path } => {
             use open_ontologies::ontology::OntologyService;

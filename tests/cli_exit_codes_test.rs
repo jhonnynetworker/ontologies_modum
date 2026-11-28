@@ -13,7 +13,8 @@
 //! `issue_count: 0` with exit 0 over a file it had never read. A clean bill of
 //! health for an unreadable document is the one answer this command must not give.
 
-use std::process::Command;
+use std::io::Write;
+use std::process::{Command, Stdio};
 
 /// Every invocation gets its own `--data-dir`, the same discipline `cli_test.rs`
 /// uses. Without it these tests open the developer's real
@@ -73,6 +74,56 @@ fn diff_fails_the_process_on_unparseable_input() {
     let f = write(d.path(), "g.ttl", GARBAGE);
     let (code, out) = run(d.path(), &["diff", &f, &f]);
     assert_eq!(code, 1, "diff must exit non-zero. output: {out}");
+}
+
+#[test]
+fn query_reports_invalid_sparql_as_failure() {
+    let d = tempfile::tempdir().unwrap();
+    let (code, out) = run(d.path(), &["--no-connect", "query", "SELECT WHERE {"]);
+    assert_eq!(code, 1, "invalid SPARQL must exit 1: {out}");
+    let value: serde_json::Value = serde_json::from_str(&out).expect("query error must be JSON");
+    assert!(value["error"].is_string(), "output: {out}");
+}
+
+#[test]
+fn query_reports_invalid_sparql_from_stdin_as_failure() {
+    let d = tempfile::tempdir().unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_open-ontologies"))
+        .arg("--data-dir")
+        .arg(d.path().join("data"))
+        .args(["--no-connect", "query", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("binary should run");
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"SELECT WHERE {")
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let value: serde_json::Value =
+        serde_json::from_slice(&out.stdout).expect("query error must be JSON");
+    assert!(value["error"].is_string());
+}
+
+#[test]
+fn query_succeeds_for_valid_ask_and_select() {
+    let d = tempfile::tempdir().unwrap();
+    for query in ["ASK { ?s ?p ?o }", "SELECT ?s WHERE { ?s ?p ?o }"] {
+        let (code, out) = run(d.path(), &["--no-connect", "query", query]);
+        assert_eq!(code, 0, "valid SPARQL must exit 0: {out}");
+        let value: serde_json::Value =
+            serde_json::from_str(&out).expect("query result must be JSON");
+        assert!(value.get("error").is_none(), "output: {out}");
+        if query.starts_with("ASK") {
+            assert_eq!(value["result"], false);
+        } else {
+            assert_eq!(value["results"], serde_json::json!([]));
+        }
+    }
 }
 
 #[test]
